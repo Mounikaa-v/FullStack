@@ -10,7 +10,7 @@ import time
 from datetime import datetime, timedelta
 
 # Configuration
-BASE_URL = "https://39188f22-2795-419f-a042-4f5399eb3b0c.preview.emergentagent.com/api"
+BASE_URL = "http://localhost:3000/api"
 AUTH_TOKEN = None
 
 def print_test_result(test_name, success, message="", data=None):
