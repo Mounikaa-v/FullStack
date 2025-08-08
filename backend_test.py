@@ -33,15 +33,21 @@ def make_request(method, endpoint, data=None, auth_required=True):
     
     try:
         if method == 'GET':
-            response = requests.get(url, headers=headers, timeout=10)
+            response = requests.get(url, headers=headers, timeout=30)
         elif method == 'POST':
-            response = requests.post(url, headers=headers, json=data, timeout=10)
+            response = requests.post(url, headers=headers, json=data, timeout=30)
         elif method == 'PUT':
-            response = requests.put(url, headers=headers, json=data, timeout=10)
+            response = requests.put(url, headers=headers, json=data, timeout=30)
         elif method == 'DELETE':
-            response = requests.delete(url, headers=headers, timeout=10)
+            response = requests.delete(url, headers=headers, timeout=30)
         
         return response
+    except requests.exceptions.Timeout:
+        print(f"Request timeout for {method} {url}")
+        return None
+    except requests.exceptions.ConnectionError:
+        print(f"Connection error for {method} {url}")
+        return None
     except requests.exceptions.RequestException as e:
         print(f"Request failed: {e}")
         return None
