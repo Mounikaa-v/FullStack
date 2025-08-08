@@ -104,17 +104,21 @@ def test_authentication():
     response = make_request('POST', 'auth/login', invalid_login, auth_required=False)
     if response and response.status_code == 401:
         print_test_result("Login with invalid credentials", True, "Correctly rejected invalid credentials")
-    else:
+    elif response:
         print_test_result("Login with invalid credentials", False, 
-                        f"Expected 401, got {response.status_code if response else 'No response'}")
+                        f"Expected 401, got {response.status_code}")
+    else:
+        print_test_result("Login with invalid credentials", False, "No response received")
     
     # Test accessing protected endpoint without token
     response = make_request('GET', 'queue', auth_required=False)
     if response and response.status_code == 401:
         print_test_result("Access protected endpoint without token", True, "Correctly rejected unauthorized access")
-    else:
+    elif response:
         print_test_result("Access protected endpoint without token", False, 
-                        f"Expected 401, got {response.status_code if response else 'No response'}")
+                        f"Expected 401, got {response.status_code}")
+    else:
+        print_test_result("Access protected endpoint without token", False, "No response received")
 
 def test_queue_management():
     """Test queue management API"""
