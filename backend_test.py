@@ -312,9 +312,11 @@ def test_appointment_management():
     response = make_request('POST', 'appointments', invalid_appointment)
     if response and response.status_code == 404:
         print_test_result("Book appointment with invalid doctor", True, "Correctly rejected invalid doctor ID")
-    else:
+    elif response:
         print_test_result("Book appointment with invalid doctor", False, 
-                        f"Expected 404, got {response.status_code if response else 'No response'}")
+                        f"Expected 404, got {response.status_code}")
+    else:
+        print_test_result("Book appointment with invalid doctor", False, "No response received")
     
     # Test updating appointment status
     if appointment_id:
