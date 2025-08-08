@@ -1,104 +1,350 @@
-import { MongoClient } from 'mongodb'
-import { v4 as uuidv4 } from 'uuid'
-import { NextResponse } from 'next/server'
+import { NextResponse } from 'next/server';
+import { MongoClient } from 'mongodb';
+import jwt from 'jsonwebtoken';
+import bcrypt from 'bcryptjs';
+import { v4 as uuidv4 } from 'uuid';
 
-// MongoDB connection
-let client
-let db
+const JWT_SECRET = 'your-secret-key-change-in-production';
 
-async function connectToMongo() {
+let client = null;
+
+async function connectToDatabase() {
   if (!client) {
-    client = new MongoClient(process.env.MONGO_URL)
-    await client.connect()
-    db = client.db(process.env.DB_NAME)
+    client = new MongoClient(process.env.MONGO_URL);
+    await client.connect();
   }
-  return db
+  return client.db(process.env.DB_NAME);
 }
 
-// Helper function to handle CORS
-function handleCORS(response) {
-  response.headers.set('Access-Control-Allow-Origin', '*')
-  response.headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
-  response.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization')
-  response.headers.set('Access-Control-Allow-Credentials', 'true')
-  return response
-}
-
-// OPTIONS handler for CORS
-export async function OPTIONS() {
-  return handleCORS(new NextResponse(null, { status: 200 }))
-}
-
-// Route handler function
-async function handleRoute(request, { params }) {
-  const { path = [] } = params
-  const route = `/${path.join('/')}`
-  const method = request.method
-
+// Helper function to verify JWT token
+function verifyToken(request) {
+  const authHeader = request.headers.get('authorization');
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return null;
+  }
+  
+  const token = authHeader.substring(7);
   try {
-    const db = await connectToMongo()
+    return jwt.verify(token, JWT_SECRET);
+  } catch (error) {
+    return null;
+  }
+}
 
-    // Root endpoint - GET /api/root (since /api/ is not accessible with catch-all)
-    if (route === '/root' && method === 'GET') {
-      return handleCORS(NextResponse.json({ message: "Hello World" }))
-    }
-    // Root endpoint - GET /api/root (since /api/ is not accessible with catch-all)
-    if (route === '/' && method === 'GET') {
-      return handleCORS(NextResponse.json({ message: "Hello World" }))
-    }
-
-    // Status endpoints - POST /api/status
-    if (route === '/status' && method === 'POST') {
-      const body = await request.json()
-      
-      if (!body.client_name) {
-        return handleCORS(NextResponse.json(
-          { error: "client_name is required" }, 
-          { status: 400 }
-        ))
-      }
-
-      const statusObj = {
+// Initialize default data
+async function initializeData() {
+  const db = await connectToDatabase();
+  
+  // Create default front desk user if doesn't exist
+  const usersCount = await db.collection('users').countDocuments();
+  if (usersCount === 0) {
+    const hashedPassword = await bcrypt.hash('admin123', 10);
+    await db.collection('users').insertOne({
+      id: uuidv4(),
+      username: 'frontdesk',
+      password: hashedPassword,
+      role: 'front_desk',
+      name: 'Front Desk Staff',
+      createdAt: new Date()
+    });
+  }
+  
+  // Create sample doctors if none exist
+  const doctorsCount = await db.collection('doctors').countDocuments();
+  if (doctorsCount === 0) {
+    const sampleDoctors = [
+      {
         id: uuidv4(),
-        client_name: body.client_name,
-        timestamp: new Date()
+        name: 'Dr. Sarah Johnson',
+        specialization: 'General Practice',
+        gender: 'Female',
+        location: 'Room 101',
+        availability: {
+          monday: { start: '09:00', end: '17:00', available: true },
+          tuesday: { start: '09:00', end: '17:00', available: true },
+          wednesday: { start: '09:00', end: '17:00', available: true },
+          thursday: { start: '09:00', end: '17:00', available: true },
+          friday: { start: '09:00', end: '17:00', available: true },
+          saturday: { start: '09:00', end: '13:00', available: false },
+          sunday: { start: '09:00', end: '13:00', available: false }
+        },
+        isActive: true,
+        createdAt: new Date()
+      },
+      {
+        id: uuidv4(),
+        name: 'Dr. Michael Chen',
+        specialization: 'Cardiology',
+        gender: 'Male',
+        location: 'Room 205',
+        availability: {
+          monday: { start: '10:00', end: '16:00', available: true },
+          tuesday: { start: '10:00', end: '16:00', available: true },
+          wednesday: { start: '10:00', end: '16:00', available: true },
+          thursday: { start: '10:00', end: '16:00', available: true },
+          friday: { start: '10:00', end: '16:00', available: true },
+          saturday: { start: '09:00', end: '13:00', available: false },
+          sunday: { start: '09:00', end: '13:00', available: false }
+        },
+        isActive: true,
+        createdAt: new Date()
       }
+    ];
+    await db.collection('doctors').insertMany(sampleDoctors);
+  }
+}
 
-      await db.collection('status_checks').insertOne(statusObj)
-      return handleCORS(NextResponse.json(statusObj))
+export async function GET(request, { params }) {
+  try {
+    const db = await connectToDatabase();
+    const segments = params.path || [];
+    const path = segments.join('/');
+    
+    if (path === '' || path === '/') {
+      await initializeData();
+      return NextResponse.json({ message: 'Front Desk System API' });
     }
 
-    // Status endpoints - GET /api/status
-    if (route === '/status' && method === 'GET') {
-      const statusChecks = await db.collection('status_checks')
-        .find({})
-        .limit(1000)
-        .toArray()
-
-      // Remove MongoDB's _id field from response
-      const cleanedStatusChecks = statusChecks.map(({ _id, ...rest }) => rest)
-      
-      return handleCORS(NextResponse.json(cleanedStatusChecks))
+    // Auth required for all other endpoints
+    const user = verifyToken(request);
+    if (!user && path !== 'auth/login') {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    // Route not found
-    return handleCORS(NextResponse.json(
-      { error: `Route ${route} not found` }, 
-      { status: 404 }
-    ))
+    // Queue endpoints
+    if (path === 'queue') {
+      const queue = await db.collection('queue').find({}).sort({ queueNumber: 1 }).toArray();
+      return NextResponse.json(queue);
+    }
+
+    if (path === 'queue/next-number') {
+      const lastPatient = await db.collection('queue').findOne({}, { sort: { queueNumber: -1 } });
+      const nextNumber = lastPatient ? lastPatient.queueNumber + 1 : 1;
+      return NextResponse.json({ nextNumber });
+    }
+
+    // Doctors endpoints
+    if (path === 'doctors') {
+      const doctors = await db.collection('doctors').find({ isActive: true }).toArray();
+      return NextResponse.json(doctors);
+    }
+
+    // Appointments endpoints
+    if (path === 'appointments') {
+      const appointments = await db.collection('appointments').find({}).sort({ date: 1, time: 1 }).toArray();
+      return NextResponse.json(appointments);
+    }
+
+    return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
   } catch (error) {
-    console.error('API Error:', error)
-    return handleCORS(NextResponse.json(
-      { error: "Internal server error" }, 
-      { status: 500 }
-    ))
+    console.error('API Error:', error);
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
 
-// Export all HTTP methods
-export const GET = handleRoute
-export const POST = handleRoute
-export const PUT = handleRoute
-export const DELETE = handleRoute
-export const PATCH = handleRoute
+export async function POST(request, { params }) {
+  try {
+    const db = await connectToDatabase();
+    const segments = params.path || [];
+    const path = segments.join('/');
+    const body = await request.json();
+
+    // Login endpoint (no auth required)
+    if (path === 'auth/login') {
+      const { username, password } = body;
+      const user = await db.collection('users').findOne({ username });
+      
+      if (!user || !await bcrypt.compare(password, user.password)) {
+        return NextResponse.json({ error: 'Invalid credentials' }, { status: 401 });
+      }
+      
+      const token = jwt.sign(
+        { id: user.id, username: user.username, role: user.role },
+        JWT_SECRET,
+        { expiresIn: '24h' }
+      );
+      
+      return NextResponse.json({
+        token,
+        user: { id: user.id, username: user.username, name: user.name, role: user.role }
+      });
+    }
+
+    // Auth required for all other endpoints
+    const user = verifyToken(request);
+    if (!user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    // Add patient to queue
+    if (path === 'queue') {
+      const { patientName, phoneNumber, reason } = body;
+      
+      // Get next queue number
+      const lastPatient = await db.collection('queue').findOne({}, { sort: { queueNumber: -1 } });
+      const queueNumber = lastPatient ? lastPatient.queueNumber + 1 : 1;
+      
+      const queueEntry = {
+        id: uuidv4(),
+        queueNumber,
+        patientName,
+        phoneNumber,
+        reason: reason || 'General consultation',
+        status: 'waiting',
+        addedAt: new Date(),
+        addedBy: user.id
+      };
+      
+      await db.collection('queue').insertOne(queueEntry);
+      return NextResponse.json(queueEntry);
+    }
+
+    // Create appointment
+    if (path === 'appointments') {
+      const { patientName, phoneNumber, doctorId, date, time, reason } = body;
+      
+      // Check if doctor is available
+      const doctor = await db.collection('doctors').findOne({ id: doctorId, isActive: true });
+      if (!doctor) {
+        return NextResponse.json({ error: 'Doctor not found' }, { status: 404 });
+      }
+      
+      const appointment = {
+        id: uuidv4(),
+        patientName,
+        phoneNumber,
+        doctorId,
+        doctorName: doctor.name,
+        date,
+        time,
+        reason: reason || 'Regular checkup',
+        status: 'booked',
+        createdAt: new Date(),
+        createdBy: user.id
+      };
+      
+      await db.collection('appointments').insertOne(appointment);
+      return NextResponse.json(appointment);
+    }
+
+    return NextResponse.json({ error: 'Not found' }, { status: 404 });
+
+  } catch (error) {
+    console.error('API Error:', error);
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+  }
+}
+
+export async function PUT(request, { params }) {
+  try {
+    const db = await connectToDatabase();
+    const segments = params.path || [];
+    const path = segments.join('/');
+    const body = await request.json();
+
+    // Auth required
+    const user = verifyToken(request);
+    if (!user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    // Update queue status
+    if (path.startsWith('queue/') && path.includes('/status')) {
+      const queueId = path.split('/')[1];
+      const { status } = body;
+      
+      const result = await db.collection('queue').updateOne(
+        { id: queueId },
+        { 
+          $set: { 
+            status,
+            updatedAt: new Date(),
+            updatedBy: user.id
+          }
+        }
+      );
+      
+      if (result.matchedCount === 0) {
+        return NextResponse.json({ error: 'Queue entry not found' }, { status: 404 });
+      }
+      
+      return NextResponse.json({ success: true });
+    }
+
+    // Update appointment status
+    if (path.startsWith('appointments/') && path.includes('/status')) {
+      const appointmentId = path.split('/')[1];
+      const { status } = body;
+      
+      const result = await db.collection('appointments').updateOne(
+        { id: appointmentId },
+        { 
+          $set: { 
+            status,
+            updatedAt: new Date(),
+            updatedBy: user.id
+          }
+        }
+      );
+      
+      if (result.matchedCount === 0) {
+        return NextResponse.json({ error: 'Appointment not found' }, { status: 404 });
+      }
+      
+      return NextResponse.json({ success: true });
+    }
+
+    return NextResponse.json({ error: 'Not found' }, { status: 404 });
+
+  } catch (error) {
+    console.error('API Error:', error);
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+  }
+}
+
+export async function DELETE(request, { params }) {
+  try {
+    const db = await connectToDatabase();
+    const segments = params.path || [];
+    const path = segments.join('/');
+
+    // Auth required
+    const user = verifyToken(request);
+    if (!user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    // Remove from queue
+    if (path.startsWith('queue/')) {
+      const queueId = path.split('/')[1];
+      
+      const result = await db.collection('queue').deleteOne({ id: queueId });
+      
+      if (result.deletedCount === 0) {
+        return NextResponse.json({ error: 'Queue entry not found' }, { status: 404 });
+      }
+      
+      return NextResponse.json({ success: true });
+    }
+
+    // Delete appointment
+    if (path.startsWith('appointments/')) {
+      const appointmentId = path.split('/')[1];
+      
+      const result = await db.collection('appointments').deleteOne({ id: appointmentId });
+      
+      if (result.deletedCount === 0) {
+        return NextResponse.json({ error: 'Appointment not found' }, { status: 404 });
+      }
+      
+      return NextResponse.json({ success: true });
+    }
+
+    return NextResponse.json({ error: 'Not found' }, { status: 404 });
+
+  } catch (error) {
+    console.error('API Error:', error);
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+  }
+}
